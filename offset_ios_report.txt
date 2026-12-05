@@ -1,0 +1,101 @@
+FF iOS - BAO CAO OFFSET (boc tu chinh file UnityFramework.bin may gui)
+==============================================================================
+
+1. FILE MAY GUI LA GI
+   - 208.648.544 byte, Mach-O arm64 dylib (UnityFramework), KHONG phai libil2cpp.so Android.
+   - __TEXT vmaddr 0x0, size 0xB1C8000 (~186 MB code arm64).
+   - 26.176 symbol export, trong do co 256 ham il2cpp_* (day la cua vao de doc class/field luc runtime).
+   - Co string cua SDK Garena/Unity nhung KHONG co ten class game.
+
+2. VI SAO KHONG CO 'OFFSET TINH' TRONG FILE NAY
+   Da grep truc tiep trong binary:
+     COW.GamePlay = 0 hit | GamePlay = 0 | get_CurHP = 0 | get_TeamIndex = 0
+     SetAimRotation = 0 | AimAssist = 0 | PlayerInfo = 0
+   => Ban iOS tach metadata ra file rieng (Data/Managed/Metadata/global-metadata.dat).
+      Binary chi con code may, ten class/ham nam trong metadata, nen khong the doc ra
+      'get_CurHP +0x...' tu file nay nhu ban Android (dump.cs) truoc do.
+   => Muon co so tinh thi phai co global-metadata.dat cua dung IPA do (gui tao, tao dump ra bang).
+      Khong co metadata thi dung cach resolve theo TEN luc runtime (da viet san trong package).
+
+3. BANG EXPORT il2cpp THAT (RVA = vmaddr vi __TEXT base = 0)
+   Dia chi that luc chay = base(UnityFramework) + RVA duoi day.
+
+   il2cpp_domain_get                    0xA10FEFC
+   il2cpp_domain_get_assemblies         0xA10FF08
+   il2cpp_assembly_get_image            0xA10F9A0
+   il2cpp_image_get_name                0xA1106C0
+   il2cpp_image_get_class_count         0xA1106CC
+   il2cpp_image_get_class               0xA1106E4
+   il2cpp_class_from_name               0xA10F9D8
+   il2cpp_class_get_name                0xA10FA08
+   il2cpp_class_get_namespace           0xA10FA0C
+   il2cpp_class_get_parent              0xA10FA10
+   il2cpp_class_get_methods             0xA10F9FC
+   il2cpp_class_get_method_from_name    0xA10FA04
+   il2cpp_method_get_name               0xA1102E0
+   il2cpp_method_get_param_count        0xA1102F0
+   il2cpp_method_get_param              0xA1102F4
+   il2cpp_method_get_return_type        0xA1102D4
+   il2cpp_type_get_name                 0xA1104A4
+   il2cpp_class_get_field_from_name     0xA10F9F8
+   il2cpp_class_get_fields              0xA10F9E4
+   il2cpp_field_get_name                0xA1100FC
+   il2cpp_field_get_type                0xA11010C
+   il2cpp_field_get_offset              0xA110108
+   il2cpp_field_get_value               0xA110110
+   il2cpp_field_set_value               0xA11011C
+   il2cpp_field_static_get_value        0xA110124
+   il2cpp_object_get_class              0xA1103AC
+   il2cpp_object_new                    0xA1103B8
+   il2cpp_runtime_class_init            0xA110408
+   il2cpp_string_new                    0xA110420
+   il2cpp_string_chars                  0xA11041C
+   il2cpp_string_length                 0xA110418
+   il2cpp_thread_attach                 0xA11043C
+   il2cpp_gc_disable                    0xA11014C
+   il2cpp_free                          0xA10F97C
+
+   Ghi chu: khong co il2cpp_method_get_pointer -> doc methodPointer o offset 0 cua MethodInfo,
+   do la con tro ham that (code trong package lam dung vay).
+
+4. BANG OFFSET ANDROID CU (chi de doi chieu TEN ham, KHONG dung cho iOS)
+   Ban Android FF VN (com.garena.ffvn) truoc do: VA = RVA + 0x74A0C17000
+     GameFacade.CurrentLocalPlayer            0x71BD530
+     GameFacade.CurrentMatch                  0x71BD134
+     GameFacade.IsLocalTeammate(Player*)      0x71BDD10
+     Match.ILPNGCMEFFI (List<Player>)         0x722EE20
+     Match.JOEPKPDNGLN (List<Player> song)    0x722F08C
+     Player.get_TeamIndex                     0x6F27AA0
+     Player.GetCameraTrackableEntityPosition  0x6FC4374
+     Player.GetCameraTrackableEntityTopPosition 0x6FC4604
+     AttackableEntity.get_IsDead              0x716D034
+     Player field Speed +0x560 | TeamModeID +0x434 | OriginalNickName +0x498
+     Player field m_CurrentAimRotation +0x1A8C | PlayerAttributes +0x768
+   iOS build khac dia chi hoan toan -> phai resolve lai, ten ham thi gan nhu giu nguyen.
+
+5. THU TU RESOLVE DE LAM ESP + AIM (code trong package lam dung thu tu nay)
+   a) image 'Assembly-CSharp' -> class Player / GameFacade / Match / AttackableEntity / Entity
+   b) GameFacade.CurrentLocalPlayer()  -> Player* cua minh
+   c) GameFacade.CurrentMatch()        -> Match*
+   d) Match.<ham tra List<Player>>     -> danh sach player (ten bi obfuscate, tu dong do theo kieu tra ve)
+   e) Player.GetCameraTrackableEntityTopPosition / ...Position -> dau + chan (world)
+   f) AttackableEntity.get_IsDead, Player.get_TeamIndex -> loc
+   g) UnityEngine.Camera.get_main -> transform -> get_position (W2S) 
+   h) Camera.WorldToScreenPoint(head) -> toa do man hinh
+   i) AIM: chon target gan tam nhat trong FOV -> Quaternion.LookRotation(dir) ->
+      Player.SetAimRotation(Quaternion|Vector3) hoac ghi field m_CurrentAimRotation
+
+6. LAY SO THAT CHO BUILD NAY (chon 1 trong 2)
+   Cach A (nhanh, khong can build tweak): frida -U -f <bundle> -l ff_probe.js
+     -> in ra field offset + RVA cua tung method (RVA = methodPointer - base).
+   Cach B: build tweak, mo game, bam 'Dump offset (xem NSLog)'
+     -> file ff_dump.txt trong tmp cua app, gom toan bo class/field/method namespace COW.GamePlay.
+   Co global-metadata.dat (IPA -> Payload/*.app/Data/Managed/Metadata/) thi gui tao, tao ra bang
+   day du kieu dump.cs nhu ban Android, kem RVA tung ham.
+
+7. CANH BAO THUC TE
+   - Ban iOS: tweak phai chen vao process app -> can jailbreak (hoac TrollStore + inject), ky lai app.
+   - FF co AC phia server; sua aim rotation qua nhanh / giat lien tuc de bi flag. De smooth thap.
+   - Moi OB ten ham + offset doi; code nay resolve theo ten nen it gay hon, nhung ten bi doi thi
+     phai dung dump de tim lai (menu Dump / script frida).
+
