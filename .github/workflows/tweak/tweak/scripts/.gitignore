@@ -1,0 +1,9 @@
+input/FreeFire.ipa
+*.ipa
+*.p12
+*.mobileprovision
+*.dylib
+.theos/
+packages/
+*.deb
+.DS_Store
